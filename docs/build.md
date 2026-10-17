@@ -36,6 +36,8 @@ BusyBox 保留现有白名单：rootfs 193 项，initramfs 195 项；按实际 `
 
 可检查 `rc-status -a`、`ip -4 addr show eth0`、`ps`；测试网卡 down/up 后 DHCP 恢复。虚拟机没有对外映射 SSH 端口。该测试覆盖用户态启动，不覆盖 D1 的 boot0、SPI NAND、物理以太网或无线硬件。
 
+需要验证 SSH/SFTP 时可运行 `python3 scripts/qemu.py --ssh-port 2223`，仅绑定宿主的 127.0.0.1；在首次设置中录入测试公钥，再连接 `root@127.0.0.1:2223`。测试密钥和 known_hosts 应放在 `out/qemu/`，不要带入发行 rootfs。
+
 ## 可重复性的边界
 
 脚本固定压缩归档中的 UID/GID、时间戳和顺序，记录源码输入。但尚未完成两台干净宿主的逐字节比较；UBIFS/UBI、编译器及工具版本仍可能影响二进制。不能把“输入已固定”写成“全部产物 bit-for-bit reproducible”。
