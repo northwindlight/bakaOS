@@ -1,0 +1,6 @@
+NAME="bakaOS"
+PRETTY_NAME="bakaOS (Allwinner D1 / RISC-V)"
+ID=bakaos
+VERSION="0.1-dev"
+VERSION_ID="0.1-dev"
+BUILD_ID="source-build"

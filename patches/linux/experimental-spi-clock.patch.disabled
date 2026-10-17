@@ -1,0 +1,36 @@
+diff --git a/drivers/spi/spi-sun6i.c b/drivers/spi/spi-sun6i.c
+index 1d658068cd8c..1262f5704b43 100644
+--- a/drivers/spi/spi-sun6i.c
++++ b/drivers/spi/spi-sun6i.c
+@@ -798,9 +798,31 @@ static const struct sun6i_spi_cfg sun50i_r329_spi_cfg = {
+ 	.mode_bits	= SPI_RX_DUAL | SPI_TX_DUAL | SPI_RX_QUAD | SPI_TX_QUAD,
+ };
+ 
++/*
++ * sun20i-d1 / T113: the SPI engine outputs sclk/2 at its fastest setting.
++ * Allwinner's own BSP does the same thing from the CCM side -- see
++ * u-boot-2018/drivers/mtd/awnand/spinand/physic/spic_op.c:
++ * "sclk0 <--> 2*dclk" (spi0_change_clk() programs CCM 0x940).
++ *
++ * Without has_clk_ctl the driver only calls clk_set_rate(mclk, speed),
++ * never touches SPICLK_CTL(0x24) and therefore runs the bus at half the
++ * requested frequency (DT says 100 MHz -> 50 MHz on the wire).
++ * With it the driver raises mclk to 2 * speed and programs CDR2 = 0 / DRS,
++ * i.e. /2, which lands exactly on the requested frequency.
++ */
++static const struct sun6i_spi_cfg sun20i_d1_spi_cfg = {
++	.fifo_depth	= SUN8I_FIFO_DEPTH,
++	.mode_bits	= SPI_RX_DUAL | SPI_TX_DUAL | SPI_RX_QUAD | SPI_TX_QUAD,
++	.has_clk_ctl	= true,
++};
++
+ static const struct of_device_id sun6i_spi_match[] = {
+ 	{ .compatible = "allwinner,sun6i-a31-spi", .data = &sun6i_a31_spi_cfg },
+ 	{ .compatible = "allwinner,sun8i-h3-spi",  .data = &sun8i_h3_spi_cfg },
++	{
++		.compatible = "allwinner,sun20i-d1-spi",
++		.data = &sun20i_d1_spi_cfg
++	},
+ 	{
+ 		.compatible = "allwinner,sun50i-r329-spi",
+ 		.data = &sun50i_r329_spi_cfg

@@ -1,0 +1,27 @@
+name: 问题报告
+description: 报告可复现的构建或设备问题
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交 ID
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 构建宿主与目标板
+      description: 宿主架构、编译器版本、板型、NAND 几何
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 构建或串口日志
+      description: 删除密码、私钥、无线凭据等私人信息后再提交

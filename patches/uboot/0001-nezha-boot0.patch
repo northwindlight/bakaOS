@@ -1,0 +1,170 @@
+diff --git a/arch/riscv/cpu/thead/dram.c b/arch/riscv/cpu/thead/dram.c
+index 1b51bae9..f6adff90 100644
+--- a/arch/riscv/cpu/thead/dram.c
++++ b/arch/riscv/cpu/thead/dram.c
+@@ -11,6 +11,14 @@
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
++/*
++ * [D1 自举 2026-09-28] 保持原实现（只读 DT 的 /memory 节点）。
++ *
++ * 曾试过改成"优先问 RAM 驱动"，但 dram_sun20i_d1 的 probe 会调用
++ * sunxi_dram_init() 真正去初始化/训练 DRAM —— 而走全志 boot0 引导时 DRAM
++ * 早已由 boot0 初始化完毕，重复初始化会卡死在训练循环里（日志停在 "DRAM:"）。
++ * 所以这里绝不碰硬件，容量由 dts 的 /memory 节点提供。
++ */
+ int dram_init(void)
+ {
+ 	return fdtdec_setup_mem_size_base();
+diff --git a/arch/riscv/dts/sun20i-d1-nezha.dts b/arch/riscv/dts/sun20i-d1-nezha.dts
+index 8dbe717c..978fdf19 100644
+--- a/arch/riscv/dts/sun20i-d1-nezha.dts
++++ b/arch/riscv/dts/sun20i-d1-nezha.dts
+@@ -32,6 +32,18 @@
+ 	model = "Allwinner D1 Nezha";
+ 	compatible = "allwinner,d1-nezha", "allwinner,sun20i-d1";
+ 
++	/*
++	 * [D1 自举 2026-09-28] 我们走全志 boot0 引导：DRAM 由 boot0 初始化，
++	 * u-boot proper 的 dram_init() 只从 DT 读容量，缺了这个节点就返回
++	 * -EINVAL，卡死在 "DRAM:" 之后（不能改用 RAM 驱动 —— 它的 probe 会
++	 * 重新初始化 DRAM，而 DRAM 已初始化，重复初始化会卡在训练循环）。
++	 * Nezha 板载 1 GiB DDR3 @ 0x40000000。
++	 */
++	memory@40000000 {
++		device_type = "memory";
++		reg = <0x40000000 0x40000000>;	/* 1 GiB */
++	};
++
+ 	aliases {
+ 		ethernet0 = &emac;
+ 		ethernet1 = &xr829;
+@@ -236,3 +248,76 @@
+ 		"", "", "", "", "", "",
+ 		"pin7 [gpio3/pwm]";
+ };
++
++/* [D1 外科手术 2026-08-25] SPI-NAND 自举: 使能 spi0 + flash@0(MX35LF2GE4AD) + 分区
++ * 分区布局与内核用户 dtb(nezha-rsv-padded) 完全一致, u-boot 靠它 ubi part sys */
++&spi0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&spi0_pins>;
++	bootph-all;
++	status = "okay";
++
++	flash@0 {
++		compatible = "spi-nand";
++		reg = <0x0>;
++		/*
++		 * [D1 自举 2026-09-28] 单线,不是四线 —— 这是"UBI 找不到 layout
++		 * volume"的真凶,症状极其隐蔽:
++		 *
++		 * 板子物理上是四线接法(mainline nezha dts 的 spi0_pc_pins =
++		 * PC2..PC7 六个脚),但这里必须声明单线,有两个叠加的原因:
++		 *   1) u-boot 的 D1 SPI 驱动 drivers/spi/spi-sunxi.c 完全不支持
++		 *      quad/dual(grep quad|dual|bus_width 全空);而 Linux 的
++		 *      spi-sun6i.c 支持(SUN6I_BURST_CTL_CNT_QUAD_EN)。
++		 *   2) 本 dts 用的引脚组是 dtsi 里的通用 spi0_pins,只有
++		 *      PC2/PC3/PC4/PC5,PC6/PC7 压根没 mux。
++		 *
++		 * 声明 <4> 时发生的事:spi-uclass.c 给设备模式置 SPI_RX_QUAD →
++		 * macronix.c 里 read_cache_variants 排第一的 X4(0x6B) 被
++		 * spi_mem_supports_op 认可 → spinand_select_op_variant 选中它 →
++		 * 控制器按单线发、后两根 IO 还没 mux → 数据页读回来全是垃圾。
++		 *
++		 * 而 READID 是单线、无地址无 dummy 的传输 —— 所以芯片照样能被
++		 * 识别、容量也报对,spinand_probe 一路绿灯,只有数据页读不出来。
++		 * 于是 UBI 扫遍整片 NAND,每个 EC 头 magic 都不过,全被当成空块
++		 * 静默跳过,最后只吐一句 "the layout volume was not found",
++		 * 一个具体错误都不报 —— 这就是它骗了我们这么久的原因。
++		 *
++		 * 频率同时从 100MHz 降到 50MHz:单线读走 0x0B/0x03,50MHz 是
++		 * 绝对安全值,启动只需要读几 MB,不值得为速度冒第二次返工的风险。
++		 */
++		spi-max-frequency = <50000000>;
++		spi-rx-bus-width = <1>;
++		spi-tx-bus-width = <1>;
++		bootph-all;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "boot0";
++				reg = <0x0 0x100000>;
++				read-only;
++			};
++
++			partition@100000 {
++				label = "uboot";
++				reg = <0x100000 0x300000>;
++				read-only;
++			};
++
++			partition@400000 {
++				label = "secure_storage";
++				reg = <0x400000 0x100000>;
++				read-only;
++			};
++
++			partition@500000 {
++				label = "sys";
++				reg = <0x500000 0xfb00000>;
++			};
++		};
++	};
++};
+diff --git a/board/sunxi/board-riscv.c b/board/sunxi/board-riscv.c
+index 1c403363..ee3389e3 100644
+--- a/board/sunxi/board-riscv.c
++++ b/board/sunxi/board-riscv.c
+@@ -125,10 +125,20 @@ uint32_t sunxi_get_boot_device(void)
+ 		return BOOT_DEVICE_MMC2;
+ 	case SUNXI_BOOTED_FROM_SPI:
+ 		return BOOT_DEVICE_SPI;
++	default:
++		/*
++		 * [D1 自举 2026-09-28] 我们走全志 boot0 引导（TOC1/boot_package），
++		 * 没有主线 SPL，所以 SPL_ADDR 处躺着的是 boot0 的 eGON 头，它的
++		 * boot_media 用的是全志私有编码（D1 的 SPI-NAND = 4），与上面这套
++		 * SUNXI_BOOTED_FROM_* 取值对不上 → 落到这里。
++		 *
++		 * 该值只用于判定 env 存储位置和设置 fel_booted/mmc_bootdev，不参与
++		 * 真正的启动流程，所以表外值一律按 NAND 处理，不要 panic 打死整颗
++		 * u-boot（原实现在此 panic，导致 boot0→OpenSBI→u-boot 全通却停在
++		 * "Unknown boot source 4"）。
++		 */
++		return BOOT_DEVICE_NAND;
+ 	}
+-
+-	panic("Unknown boot source %d\n", boot_source);
+-	return -1;		/* Never reached */
+ }
+ 
+ uint32_t sunxi_get_spl_size(void)
+diff --git a/include/configs/sunxi-common.h b/include/configs/sunxi-common.h
+index b8ca77d0..7660adf2 100644
+--- a/include/configs/sunxi-common.h
++++ b/include/configs/sunxi-common.h
+@@ -318,12 +318,18 @@
+ #define FDTFILE CONFIG_DEFAULT_DEVICE_TREE ".dtb"
+ #endif
+ 
++/* ★固定 MAC —— "bakaos" 的 ASCII（62 61 6b 61 6f 73）。
++ * 本板 env 存不下来（CONFIG_ENV_IS_IN_FAT on mmc0，无卡），默认环境里没有 ethaddr 时，
++ * CONFIG_NET_RANDOM_ETHADDR 与 sunxi 的 SID 派生会各生成一个 ⇒ 每次开机 MAC 都不同。
++ * 这两个生成器都有 `if (env_get(ethaddr)) continue;` 保护，所以在这里写死即整段跳过。
++ * ★ 注意：本注释必须在宏【外面】—— 宏是反斜杠续行的，多行块注释会把宏截断在注释行。 */
+ #define CFG_EXTRA_ENV_SETTINGS \
+ 	CONSOLE_ENV_SETTINGS \
+ 	MEM_LAYOUT_ENV_SETTINGS \
+ 	MEM_LAYOUT_ENV_EXTRA_SETTINGS \
+ 	DFU_ALT_INFO_RAM \
+ 	"fdtfile=" FDTFILE "\0" \
++	"ethaddr=@BAKA_ETHADDR@\0" \
+ 	"console=ttyS0,115200\0" \
+ 	"uuid_gpt_esp=" UUID_GPT_ESP "\0" \
+ 	"uuid_gpt_system=" UUID_GPT_SYSTEM "\0" \

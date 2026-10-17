@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+description="OpenSSH server"
+command=/usr/sbin/sshd
+command_args="-D -f /etc/ssh/sshd_config"
+supervisor=supervise-daemon
+pidfile=/run/sshd.pid
+depend() {
+    need localmount
+    after bootmisc
+}
+start_pre() {
+    [ -f /etc/bakaos/provisioned ] || return 1
+    checkpath --directory --owner root:root --mode 0755 /var/empty
+    /usr/bin/ssh-keygen -A || return 1
+    /usr/sbin/sshd -t -f /etc/ssh/sshd_config
+}

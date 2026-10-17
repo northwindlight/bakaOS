@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+description="bakaOS SSH server (public keys only)"
+command=/usr/sbin/dropbear
+command_args="-F -R -s -p 22"
+supervisor=supervise-daemon
+pidfile=/run/dropbear.pid
+depend() {
+    need localmount
+    after bootmisc
+}
+start_pre() {
+    checkpath --directory --mode 0700 /etc/dropbear
+    [ -f /etc/bakaos/provisioned ] || {
+        eerror 'Complete initial setup on ttyS0 before starting SSH'
+        return 1
+    }
+}

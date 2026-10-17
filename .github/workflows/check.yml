@@ -1,0 +1,13 @@
+name: Source checks
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repository checks
+        run: python3 scripts/check.py
+      - name: Tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Shell syntax
+        run: bash -n scripts/build.sh rootfs/usr/sbin/bakaos-firstboot

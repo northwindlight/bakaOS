@@ -1,0 +1,6 @@
+Port 22
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+Subsystem sftp /usr/libexec/sftp-server
+PidFile /run/sshd.pid

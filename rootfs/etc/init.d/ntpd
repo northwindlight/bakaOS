@@ -1,0 +1,11 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+description="Time synchronization for a board without battery-backed RTC"
+command=/bin/busybox
+command_args="ntpd -n -p pool.ntp.org"
+supervisor=supervise-daemon
+pidfile=/run/ntpd.pid
+depend() {
+    need localmount
+    after dhcpcd
+}

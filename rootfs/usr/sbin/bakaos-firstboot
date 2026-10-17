@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -eu
+[ -f /etc/bakaos/provisioned ] && exit 0
+exec </dev/ttyS0 >/dev/ttyS0 2>&1
+echo 'bakaOS initial setup (115200 8N1)'
+echo 'Set a password for local root login. No shared default password is shipped.'
+until /bin/passwd root; do echo 'Password was not set; try again.'; done
+echo 'Paste your SSH public key (one line), or press Enter for serial access only:'
+IFS= read -r key
+case "$key" in
+    ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-*\ *)
+        mkdir -p /root/.ssh
+        chmod 700 /root/.ssh
+        printf '%s\n' "$key" >/root/.ssh/authorized_keys
+        chmod 600 /root/.ssh/authorized_keys
+        ;;
+    '') echo 'SSH key skipped; add /root/.ssh/authorized_keys later.';;
+    *) echo 'Unrecognized public key. Setup will retry on the next boot.'; exit 1;;
+esac
+touch /etc/bakaos/provisioned
+sync

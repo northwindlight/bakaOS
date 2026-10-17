@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Existing rootfs only: boot must never format NAND or invent a partition number.
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+rescue() {
+    echo "bakaOS: $*; inspect /proc/mtd and UBI from the recovery shell."
+    exec /bin/sh
+}
+sys_mtd=$(/bin/busybox sed -n 's/^mtd\([0-9]*\):.*"sys"$/\1/p' /proc/mtd)
+[ -n "$sys_mtd" ] || rescue 'sys partition absent'
+if [ ! -d /sys/class/ubi/ubi0 ]; then
+    /bin/busybox ubiattach -m "$sys_mtd" || rescue 'UBI attach failed'
+fi
+[ "$(/bin/busybox cat /sys/class/ubi/ubi0/mtd_num)" = "$sys_mtd" ] || rescue 'ubi0 belongs to a different MTD'
+/bin/busybox mkdir -p /mnt/root
+/bin/busybox mount -t ubifs ubi0:rootfs /mnt/root || rescue 'rootfs mount failed'
+[ -x /mnt/root/sbin/init ] || rescue 'rootfs has no init'
+/bin/busybox mount --move /proc /mnt/root/proc
+/bin/busybox mount --move /sys /mnt/root/sys
+/bin/busybox mount --move /dev /mnt/root/dev
+exec /bin/busybox switch_root /mnt/root /sbin/init

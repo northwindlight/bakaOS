@@ -1,0 +1,31 @@
+diff --git a/arch/riscv/include/asm/arch-sunxi/serial.h b/arch/riscv/include/asm/arch-sunxi/serial.h
+new file mode 100644
+index 00000000..df562bd5
+--- /dev/null
++++ b/arch/riscv/include/asm/arch-sunxi/serial.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ *  hardcoded UART base addresses for early SPL use
++ *
++ *  [D1 2026-08-25] riscv sunxi 移植缺失此头, tools 构建因 sunxi-common.h
++ *  的 #include <asm/arch/serial.h> 而失败. DM_SERIAL 开启时运行时不用这些值,
++ *  仅为编译期满足 include 需要. 值与 ARM 侧 CONFIG_SUNXI_GEN_NCAT2 一致.
++ */
++
++#ifndef SUNXI_SERIAL_MEMMAP_H
++#define SUNXI_SERIAL_MEMMAP_H
++
++#if defined(CONFIG_SUNXI_GEN_NCAT2)
++#define SUNXI_UART0_BASE		0x02500000
++#define SUNXI_R_UART_BASE		0
++#else
++#define SUNXI_UART0_BASE		0x01c28000
++#define SUNXI_R_UART_BASE		0x01f02800
++#endif
++
++#define SUNXI_UART1_BASE		(SUNXI_UART0_BASE + 0x400)
++#define SUNXI_UART2_BASE		(SUNXI_UART0_BASE + 0x800)
++#define SUNXI_UART3_BASE		(SUNXI_UART0_BASE + 0xc00)
++
++#endif /* SUNXI_SERIAL_MEMMAP_H */

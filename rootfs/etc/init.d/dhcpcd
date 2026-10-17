@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+description="DHCP lease renewal service"
+command=/usr/sbin/dhcpcd
+command_args="-q -b"
+pidfile=/run/dhcpcd/pid
+start_pre() {
+    checkpath --directory --owner root:root --mode 0755 /run/dhcpcd
+    checkpath --directory --owner dhcpcd:dhcpcd --mode 0750 /var/db/dhcpcd /var/lib/dhcpcd
+}
+stop() {
+    ebegin "Stopping dhcpcd"
+    /usr/sbin/dhcpcd --exit
+    eend $?
+}
+depend() {
+    need localmount
+    after bootmisc modules
+    before local
+    provide net
+}

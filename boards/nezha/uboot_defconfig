@@ -1,0 +1,41 @@
+CONFIG_RISCV=y
+CONFIG_HAS_CUSTOM_SYS_INIT_SP_ADDR=y
+CONFIG_CUSTOM_SYS_INIT_SP_ADDR=0x43e00000
+CONFIG_DEFAULT_DEVICE_TREE="sun20i-d1-nezha"
+CONFIG_TARGET_SUN20I_D1=y
+CONFIG_ARCH_RV64I=y
+CONFIG_RISCV_SMODE=y
+# CONFIG_SPL_SMP is not set
+CONFIG_SPL_SYS_MALLOC=y
+CONFIG_SPL_OPENSBI_SCRATCH_OPTIONS=0x0
+CONFIG_NET_RANDOM_ETHADDR=y
+# CONFIG_SYS_I2C_MVTWSI is not set
+CONFIG_PHY_REALTEK=y
+CONFIG_SUN8I_EMAC=y
+CONFIG_DRAM_SUN20I_D1=y
+CONFIG_DRAM_SUNXI_ODT_EN=0x1
+CONFIG_DRAM_SUNXI_TPR0=0x004a2195
+CONFIG_DRAM_SUNXI_TPR11=0x00870000
+CONFIG_DRAM_SUNXI_TPR12=0x00000024
+CONFIG_DRAM_SUNXI_TPR13=0x34050100
+CONFIG_VIDEO=y
+# --- [D1 外科手术自举] 主线 u-boot 替换全志 u-boot ---
+# 链地址: boot0 把 u-boot 条目载到 0x42000000 (假 spare head 0x640), 主线代码在 head 之后
+CONFIG_TEXT_BASE=0x42000640
+CONFIG_OF_LIST="sun20i-d1-nezha"
+# 用 u-boot 自己内嵌的 DT (用户 rsv dtb), 不接收 opensbi 传来的旧 FDT(无分区/memory)
+# CONFIG_OF_HAS_PRIOR_STAGE is not set
+CONFIG_SPI=y
+CONFIG_DM_SPI=y
+CONFIG_SPI_SUNXI=y
+CONFIG_MTD=y
+CONFIG_DM_MTD=y
+CONFIG_MTD_SPI_NAND=y
+CONFIG_CMD_MTDPARTS=y
+CONFIG_CMD_UBI=y
+CONFIG_CMD_UBIFS=y
+# riscv sunxi 移植没有 asm/arch/serial.h, 必须走 DM_SERIAL 跳过旧串口头
+CONFIG_DM_SERIAL=y
+# 上电自启: UBI attach sys -> 挂 rootfs 卷 -> 读 /boot 内核+dtb -> bootm
+# kernel.uImage 是 legacy 镜像, 头部自带 load/entry=0x40200000; dtb 用用户板的 0x65f00000
+CONFIG_BOOTCOMMAND="setenv bootargs console=ttyS0,115200 earlycon=sbi loglevel=7 root=ubi0:rootfs ubi.mtd=sys rootfstype=ubifs; ubi part sys; ubifsmount ubi0:rootfs; ubifsload 0x40600000 /boot/kernel.uImage; ubifsload 0x65f00000 /boot/dtb; bootm 0x40600000 - 0x65f00000"

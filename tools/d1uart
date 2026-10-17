@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""d1uart — D1 Nezha 串口工具 (外部可调用, 仅依赖 python3 标准库)
+
+架构: daemon 常驻持有串口, 全程把串口输出(带时间戳)记到日志;
+      cmd / send / monitor 作为客户端工作, 与 daemon 共享同一日志文件。
+      daemon 不在时自动退回直连模式, 单命令也能用。
+
+子命令:
+  daemon                          常驻监听串口, 完整记录日志 (外部调用前先起它)
+  cmd     <命令串>               发命令收输出 (经 daemon 或直连)
+  send    <文件> <内存地址>      loadx + XMODEM-1K-CRC 传输文件到内存
+  monitor [日志文件]             daemon 不在时的持续监听 (在则等价 tail 日志)
+
+用法示例:
+  d1uart daemon &                                  # 常驻, 日志默认 ~/d1-console.log
+  d1uart cmd "version"
+  d1uart cmd "md 45000000 4" -w 3
+  d1uart send ~/d1-nezha-6.18-uImage-0x45000000.img 0x45000000
+  d1uart send kernel.dtb 65f00000 --verify-crc     # 传完板上 crc32 校验
+  d1uart send kernel.img 45000000 --load-cmd loady
+  d1uart monitor                                   # 跟看实时串口
+
+全局参数(子命令后): --dev /dev/ttyUSB0 ($D1_TTY)  --baud 115200
+                    --log 日志路径 ($D1_LOG, 默认 ~/d1-console.log)
+退出码: 0 成功; 1 失败; 2 busy。send 成功时 stdout 一行机器可读摘要。
+"""
+import argparse
+import base64
+import fcntl
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import sys
+import termios
+import time
+import zlib
+
+SOH, STX, EOT, ACK, NAK, CAN, C = 0x01, 0x02, 0x04, 0x06, 0x15, 0x18, 0x43
+BLK = 1024  # XMODEM-1K
+
+DEF_LOG = os.environ.get('D1_LOG', os.path.expanduser('~/d1-console.log'))
+DEF_SOCK = os.environ.get('D1_SOCK', f'/tmp/d1uart-{os.getuid()}.sock')
+
+
+def die(msg, code=1):
+    print(f"d1uart: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+# ---------- 日志 (行首时间戳, 所有进程追加同一文件) ----------
+
+class LogWriter:
+    def __init__(self, path, ts=True):
+        self.path = path
+        self.ts = ts
+        self.at_bol = True
+
+    def write(self, data):
+        if not data:
+            return
+        try:
+            with open(self.path, 'ab', buffering=0) as f:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+                for raw_line in data.split(b'\n'):
+                    out = b''
+                    if self.ts and self.at_bol:
+                        out += time.strftime('%m-%d %H:%M:%S').encode() + \
+                            ('.%03d ' % (int(time.time() * 1000) % 1000)).encode()
+                    out += raw_line + b'\n'
+                    f.write(out)
+                    self.at_bol = True
+                # 上面把无换行尾巴也补了 \n; 对串口日志可接受 (行=chunk)
+        except OSError as e:
+            print(f"d1uart: 写日志失败 {self.path}: {e}", file=sys.stderr)
+
+
+# ---------- 串口底层 ----------
+
+class Uart:
+    def __init__(self, dev, baud=115200):
+        try:
+            self.fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError as e:
+            die(f"打不开 {dev}: {e}")
+        try:
+            speed = getattr(termios, f'B{baud}')
+        except AttributeError:
+            die(f"不支持的波特率: {baud}")
+        a = termios.tcgetattr(self.fd)
+        iflag, oflag, cflag, lflag = a[0], a[1], a[2], a[3]
+        iflag &= ~(termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP
+                   | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON
+                   | termios.IXOFF | termios.IXANY)
+        oflag &= ~termios.OPOST
+        lflag &= ~(termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG
+                   | termios.IEXTEN)
+        cflag &= ~(termios.CSIZE | termios.PARENB | termios.CSTOPB | termios.CRTSCTS)
+        cflag |= termios.CS8 | termios.CLOCAL | termios.CREAD
+        a[0], a[1], a[2], a[3] = iflag, oflag, cflag, lflag
+        a[4] = a[5] = speed
+        a[6][termios.VMIN] = 0
+        a[6][termios.VTIME] = 0
+        termios.tcsetattr(self.fd, termios.TCSANOW, a)
+
+    def write(self, data):
+        os.write(self.fd, data)
+
+    def read(self, n=4096, t=0.2):
+        r, _, _ = select.select([self.fd], [], [], t)
+        if not r:
+            return b''
+        try:
+            return os.read(self.fd, n)
+        except (BlockingIOError, OSError):
+            return b''
+
+    def purge(self, t=0.3):
+        end = time.time() + t
+        while time.time() < end:
+            if not self.read(4096, 0.1):
+                break
+
+    def close(self):
+        os.close(self.fd)
+
+
+# ---------- daemon 客户端探测 ----------
+
+def daemon_rpc(req, timeout=8.0):
+    """连 daemon 发一个请求, 返回 resp dict; 连不上返回 None"""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(DEF_SOCK)
+        s.sendall(json.dumps(req).encode() + b'\n')
+        buf = b''
+        while b'\n' not in buf:
+            d = s.recv(65536)
+            if not d:
+                break
+            buf += d
+        return json.loads(buf.split(b'\n')[0]) if buf else None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    finally:
+        s.close()
+
+
+def daemon_alive():
+    return daemon_rpc({'op': 'ping'}) == {'ok': True, 'op': 'ping'}
+
+
+# ---------- 子命令: cmd ----------
+
+def do_cmd(uart_or_none, args, log):
+    # 优先走 daemon: 输出同时进日志, daemon 常读不丢
+    if daemon_alive():
+        resp = daemon_rpc({'op': 'cmd', 'line': args.command,
+                           'wait': args.wait, 'idle': args.idle,
+                           'until': args.until}, timeout=args.wait + 30)
+        if resp and resp.get('ok'):
+            out = base64.b64decode(resp.get('out', ''))
+            sys.stdout.buffer.write(out)
+            sys.stdout.buffer.flush()
+            return
+        if resp and resp.get('error') == 'busy':
+            die("daemon 忙 (另一条 cmd 在跑)", 2)
+        die(f"daemon 通信失败: {resp}")
+
+    # 直连模式
+    uart = uart_or_none
+    uart.purge()
+    uart.write(args.command.encode() + b'\r')
+    idle_limit = args.idle
+    deadline = time.time() + args.wait
+    out = b''
+    idle = 0.0
+    while time.time() < deadline:
+        d = uart.read(4096, 0.1)
+        if d:
+            out += d
+            idle = 0.0
+            if args.until and re.search(args.until, out.decode('utf-8', 'replace')):
+                break
+        else:
+            idle += 0.1
+            if idle >= idle_limit and out:
+                break
+    log.write(out)
+    sys.stdout.buffer.write(out)
+    sys.stdout.buffer.flush()
+
+
+# ---------- XMODEM ----------
+
+def crc16(data):
+    c = 0
+    for b in data:
+        c ^= b << 8
+        for _ in range(8):
+            c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+    return c
+
+
+class XmodemError(Exception):
+    pass
+
+
+def xmodem_send(uart, data, quiet, c_timeout):
+    nblk = (len(data) + BLK - 1) // BLK
+    retries = 0
+    t0 = time.time()
+
+    uart.purge()
+    deadline = time.time() + c_timeout
+    got_c = False
+    while time.time() < deadline:
+        d = uart.read(64, 0.5)
+        if C in d:
+            got_c = True
+            break
+        if CAN in d:
+            raise XmodemError("等待 'C' 时收到 CAN (接收端取消)")
+    if not got_c:
+        raise XmodemError(f"{c_timeout:.0f}s 内没等到接收端的 'C' — 板子上 loadx 起了吗?")
+
+    for i in range(1, nblk + 1):
+        blk = data[(i - 1) * BLK: i * BLK].ljust(BLK, b'\x1a')
+        pkt = bytes([STX, i & 0xFF, (~i) & 0xFF]) + blk + struct.pack('>H', crc16(blk))
+        ok = False
+        for attempt in range(10):
+            uart.write(pkt)
+            r = uart.read(1, 4.0)
+            while r and r[0] not in (ACK, NAK, CAN, C):
+                r = uart.read(1, 1.0)
+            if not r:
+                continue
+            b = r[0]
+            if b == ACK:
+                ok = True
+                break
+            if b == CAN:
+                raise XmodemError(f"blk{i}: 板子发 CAN, 中止")
+            if b == C:
+                continue
+            retries += 1
+        if not ok:
+            raise XmodemError(f"blk{i}/{nblk}: 重试 10 次仍无 ACK")
+        if not quiet and (i == 1 or i % 100 == 0 or i == nblk):
+            print(f"\r  blk {i}/{nblk} ({i * 100 // nblk}%)",
+                  end='', file=sys.stderr, flush=True)
+
+    for _ in range(3):
+        uart.write(bytes([EOT]))
+        r = uart.read(1, 3.0)
+        if r and r[0] == ACK:
+            if not quiet:
+                print(file=sys.stderr)
+            return retries, time.time() - t0
+    raise XmodemError("EOT 未被 ACK")
+
+
+def board_crc32(uart, addr, size):
+    uart.purge()
+    uart.write(f'crc32 {addr:x} {size:x}\r'.encode())
+    out = b''
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        d = uart.read(4096, 0.3)
+        if d:
+            out += d
+            m = re.search(rb'==?>?\s*([0-9a-fA-F]{8})', out)
+            if m:
+                return int(m.group(1), 16)
+        elif out and b'Unknown command' in out:
+            return None
+    return None
+
+
+def do_send(uart, args, log):
+    data = open(args.file, 'rb').read()
+    addr = int(args.addr, 16)
+    nblk = (len(data) + BLK - 1) // BLK
+    local_crc = zlib.crc32(data) & 0xFFFFFFFF
+
+    if not args.quiet:
+        print(f"传输 {args.file} ({len(data)}B, {nblk}块) -> {args.dev} @ 0x{addr:08x}",
+              file=sys.stderr)
+
+    # XMODEM 需要独占端口低延迟交互: 让 daemon 暂停读 (字节留在内核缓冲不丢)
+    via_daemon = daemon_alive()
+    if via_daemon:
+        ttl = max(600, int(len(data) / 3000))
+        resp = daemon_rpc({'op': 'xfer-begin', 'ttl': ttl})
+        if resp is None or not resp.get('ok'):
+            die("daemon 让出端口失败 (可能另一命令在跑)", 2)
+
+    log.write(f"[d1uart] xmodem 发送 {os.path.basename(args.file)} "
+              f"{len(data)}B -> 0x{addr:08x}\n".encode())
+    try:
+        if not args.no_load:
+            uart.purge()
+            uart.write(f'{args.load_cmd} {addr:x}\r'.encode())
+        retries, elapsed = xmodem_send(uart, data, args.quiet, args.c_timeout)
+    except XmodemError as e:
+        log.write(f"[d1uart] xmodem 失败: {e}\n".encode())
+        die(f"XMODEM 失败: {e}")
+    finally:
+        if via_daemon:
+            daemon_rpc({'op': 'xfer-end'})
+
+    line = (f"RESULT OK file={os.path.basename(args.file)} bytes={len(data)} "
+            f"blocks={nblk} retries={retries} crc32={local_crc:08x} "
+            f"elapsed={elapsed:.1f}s speed={len(data)/elapsed:.0f}B/s")
+
+    if args.verify_crc:
+        time.sleep(0.5)
+        got = board_crc32(uart, addr, len(data))
+        if got is None:
+            die(f"传输完成但板上 crc32 命令不可用/无结果 — {line}")
+        if got != local_crc:
+            die(f"板上 CRC32 {got:08x} != 本地 {local_crc:08x}, 数据损坏 — {line}")
+        line += " verified=on-board-crc32"
+
+    log.write(f"[d1uart] {line}\n".encode())
+    print(line)
+
+
+# ---------- 子命令: monitor / daemon ----------
+
+def do_monitor(uart, args, log):
+    if daemon_alive():
+        print(f"daemon 在跑, 日志 {DEF_LOG} 持续写入; 本命令转为实时跟看 (Ctrl-C 退出)",
+              file=sys.stderr)
+        pos = 0
+        try:
+            while True:
+                try:
+                    sz = os.path.getsize(log.path)
+                except OSError:
+                    sz = 0
+                if sz > pos:
+                    with open(log.path, 'rb') as f:
+                        f.seek(pos)
+                        d = f.read()
+                    pos += len(d)
+                    sys.stdout.buffer.write(d)
+                    sys.stdout.buffer.flush()
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            return
+
+    running = True
+
+    def stop(*_):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    print(f"监听 {args.dev} (Ctrl-C 退出), 日志: {log.path}", file=sys.stderr)
+    while running:
+        d = uart.read(4096, 0.5)
+        if d:
+            log.write(d)
+            sys.stdout.buffer.write(d)
+            sys.stdout.buffer.flush()
+
+
+def do_daemon(uart, args, log):
+    if os.path.exists(DEF_SOCK):
+        if daemon_alive():
+            die(f"daemon 已在跑 (socket {DEF_SOCK})")
+        os.unlink(DEF_SOCK)
+
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(DEF_SOCK)
+    srv.listen(4)
+    srv.settimeout(0.5)
+    print(f"d1uart daemon: {args.dev} -> 日志 {log.path} (socket {DEF_SOCK})",
+          file=sys.stderr, flush=True)
+
+    conns = {}          # sock -> recv buffer
+    yielded = False     # xfer 期间不读串口 (客户端独占)
+    yielded_until = 0.0  # 让路兜底 TTL: 客户端崩了也能自动收回
+    active = None       # 正在执行的 cmd 请求 (sock, req, buf, deadline, idle_t, until_re)
+    running = True
+
+    def stop(*_):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+
+    while running:
+        if yielded and time.time() > yielded_until:
+            yielded = False
+            log.write('[d1uart] 让路 TTL 到期, 自动收回端口\n'.encode())
+        rl = [srv] + list(conns)
+        if not yielded:
+            rl.append(uart.fd)
+        r, _, _ = select.select(rl, [], [], 0.2)
+
+        # 每轮都评估 active cmd 是否结束 (不依赖串口有数据)
+        if active:
+            sk, req, buf, dl, last_data, ure = active
+            done = time.time() >= dl
+            if not done and ure and buf:
+                try:
+                    done = bool(re.search(ure, buf.decode('utf-8', 'replace')))
+                except re.error:
+                    pass
+            if not done and buf and time.time() - last_data >= req.get('idle', 1.0):
+                done = True
+            if done:
+                try:
+                    sk.sendall(json.dumps({
+                        'ok': True, 'op': 'cmd',
+                        'out': base64.b64encode(buf).decode()}).encode() + b'\n')
+                except OSError:
+                    pass
+                try:
+                    conns.pop(sk)
+                    sk.close()
+                except (KeyError, OSError):
+                    pass
+                active = None
+
+        if uart.fd in r and not yielded:
+            d = uart.read(1 << 16, 0.0)
+            if d:
+                log.write(d)
+                if active:
+                    sk, req, buf, dl, last_data, ure = active
+                    buf += d
+                    active = (sk, req, buf, dl, time.time(), ure)
+
+        if srv in r:
+            try:
+                ck, _ = srv.accept()
+                ck.settimeout(None)
+                conns[ck] = b''
+            except OSError:
+                pass
+
+        for sk in [k for k in conns if k in r]:
+            try:
+                d = sk.recv(65536)
+            except OSError:
+                d = b''
+            if not d:
+                conns.pop(sk, None)
+                if active and active[0] is sk:
+                    active = None
+                try:
+                    sk.close()
+                except OSError:
+                    pass
+                continue
+            conns[sk] += d
+            while b'\n' in conns[sk]:
+                raw, conns[sk] = conns[sk].split(b'\n', 1)
+                try:
+                    req = json.loads(raw)
+                except ValueError:
+                    continue
+                op = req.get('op')
+                if op == 'ping':
+                    sk.sendall(b'{"ok": true, "op": "ping"}\n')
+                elif op == 'xfer-begin':
+                    if active:
+                        sk.sendall(b'{"ok": false, "error": "busy"}\n')
+                    else:
+                        yielded = True
+                        yielded_until = time.time() + float(req.get('ttl', 7200))
+                        log.write('[d1uart] 端口让给 xmodem 传输\n'.encode())
+                        sk.sendall(b'{"ok": true, "op": "xfer-begin"}\n')
+                elif op == 'xfer-end':
+                    yielded = False
+                    log.write('[d1uart] 端口收回, 继续记录\n'.encode())
+                    sk.sendall(b'{"ok": true, "op": "xfer-end"}\n')
+                elif op == 'cmd':
+                    if active:
+                        sk.sendall(b'{"ok": false, "error": "busy"}\n')
+                        continue
+                    uart.purge(0.1)
+                    uart.write(req.get('line', '').encode() + b'\r')
+                    active = (sk, req, b'', time.time() + req.get('wait', 3.0),
+                              time.time(), req.get('until'))
+                else:
+                    sk.sendall(b'{"ok": false, "error": "bad op"}\n')
+
+    srv.close()
+    os.unlink(DEF_SOCK)
+    print("daemon 退出", file=sys.stderr)
+
+
+def main():
+    p = argparse.ArgumentParser(
+        prog='d1uart',
+        description='D1 Nezha 串口工具: 常驻日志 / 命令交互 / XMODEM 文件传输',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__.split('子命令:')[1] if '子命令:' in __doc__ else None)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument('--dev', default=os.environ.get('D1_TTY', '/dev/ttyUSB0'),
+                        help='串口设备 (默认 $D1_TTY 或 /dev/ttyUSB0)')
+    common.add_argument('--baud', type=int, default=115200)
+    common.add_argument('--log', default=DEF_LOG, help=f'日志文件 (默认 {DEF_LOG})')
+    common.add_argument('--no-ts', action='store_true', help='日志不加时间戳')
+    sub = p.add_subparsers(dest='op', required=True)
+
+    c = sub.add_parser('cmd', help='发命令收输出', parents=[common])
+    c.add_argument('command', help='要发的命令行 (空串 "" 可用来探提示符)')
+    c.add_argument('-w', '--wait', type=float, default=3.0, help='最长收流秒数')
+    c.add_argument('--idle', type=float, default=1.0, help='静默此秒数即认为输出结束')
+    c.add_argument('--until', help='输出匹配到此正则即提前结束')
+
+    s = sub.add_parser('send', help='loadx + XMODEM-1K-CRC 传文件到内存', parents=[common])
+    s.add_argument('file')
+    s.add_argument('addr', help='内存地址, 如 0x45000000')
+    s.add_argument('--load-cmd', default='loadx', help="板上接收命令 (默认 loadx, 可 loady)")
+    s.add_argument('--no-load', action='store_true', help='不发 loadx (板上已手动起好)')
+    s.add_argument('--c-timeout', type=float, default=15.0, help="等接收端 'C' 的超时秒数")
+    s.add_argument('--verify-crc', action='store_true', help='传完用板上 crc32 命令校验')
+    s.add_argument('-q', '--quiet', action='store_true')
+
+    for name, hlp in (('monitor', '持续监听串口 (daemon 在跑则实时跟看日志)'),
+                      ('daemon', '常驻: 持有串口完整记日志, 响应 cmd/xfer 请求')):
+        m = sub.add_parser(name, help=hlp, parents=[common])
+
+    args = p.parse_args()
+    log = LogWriter(args.log, ts=not args.no_ts)
+
+    if args.op == 'daemon':
+        uart = Uart(args.dev, args.baud)
+        try:
+            do_daemon(uart, args, log)
+        finally:
+            uart.close()
+        return
+    if args.op == 'monitor':
+        uart = Uart(args.dev, args.baud)   # 无 daemon 时独占口监听
+        try:
+            do_monitor(uart, args, log)
+        finally:
+            uart.close()
+        return
+
+    # cmd: daemon 在则不占口; 直连模式才开串口
+    if args.op == 'cmd' and not daemon_alive():
+        uart = Uart(args.dev, args.baud)
+        try:
+            do_cmd(uart, args, log)
+        finally:
+            uart.close()
+        return
+    if args.op == 'cmd':
+        do_cmd(None, args, log)
+        return
+
+    # send: 总是直连串口 (XMODEM 低延迟), daemon 只是让路
+    uart = Uart(args.dev, args.baud)
+    try:
+        do_send(uart, args, log)
+    finally:
+        uart.close()
+
+
+if __name__ == '__main__':
+    main()

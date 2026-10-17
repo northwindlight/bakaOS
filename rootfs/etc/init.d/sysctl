@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+description="Apply local kernel settings with BusyBox sysctl"
+depend() {
+    after clock
+    before bootmisc
+}
+start() {
+    local conf result=0
+    ebegin "Applying kernel parameters"
+    for conf in /etc/sysctl.d/*.conf /etc/sysctl.conf; do
+        [ -r "$conf" ] || continue
+        /bin/busybox sysctl -q -p "$conf" || result=1
+    done
+    eend "$result"
+}

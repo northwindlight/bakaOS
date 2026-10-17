@@ -1,0 +1,2 @@
+# C906 NAND image has no udev daemon; load the board's Ethernet module explicitly.
+modules="realtek dwmac-sun8i"

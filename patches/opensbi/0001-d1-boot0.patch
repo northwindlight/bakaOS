@@ -1,0 +1,82 @@
+diff --git a/Makefile b/Makefile
+index 37793aa..0090576 100644
+--- a/Makefile
++++ b/Makefile
+@@ -381,6 +381,7 @@ CFLAGS		=	-g -Wall -Werror -ffreestanding -nostdlib -fno-stack-protector -fno-st
+ CFLAGS		+=	-fno-omit-frame-pointer -fno-optimize-sibling-calls
+ CFLAGS		+=	-fno-asynchronous-unwind-tables -fno-unwind-tables
+ CFLAGS		+=	-std=gnu11
++CFLAGS		+=	-fno-ipa-sra
+ CFLAGS		+=	$(REPRODUCIBLE_FLAGS)
+ # Optionally supported flags
+ ifeq ($(CC_SUPPORT_VECTOR),y)
+diff --git a/firmware/fw_base.S b/firmware/fw_base.S
+index 0c5c65c..4db3817 100644
+--- a/firmware/fw_base.S
++++ b/firmware/fw_base.S
+@@ -41,11 +41,34 @@
+ #endif
+ .endm
+ 
++	/* [D1 2026-08-16] boot0 加载头（固件内嵌，_fw_start 保持 2 的幂对齐）
++	 * 0x00: j +0x1000 -> _start; 0x04: "opensbi"; 0x2c: run_addr */
++	.section .head_data, "ax", %progbits
++	.align 3
++	.globl _d1_head
++_d1_head:
++	.word	0x0000106f		/* jal x0, +0x1000 */
++	.asciz	"opensbi"		/* 8B magic */
++	.fill	0x20, 1, 0		/* 0x0c..0x2b 保留 */
++	.word	0x40000000		/* run_addr @0x2c (boot0 拷贝目标) */
++		.org	0x1000			/* 强制 head 段 = 0x1000 */
++
+ 	.section .entry, "ax", %progbits
+ 	.align 3
+ 	.globl _start
+ 	.globl _start_warm
+ _start:
++	/* [D1 FIX 2026-08-15] invalidate D-cache 0x40000000..0x40200000
++	 * SDK boot0 从不 flush cache（mmu_disable 是空函数），DDR 自检/heap
++	 * 遗留脏行；opensbi 镜像由 NAND DMA 写入，cache 旧行必须丢弃。
++	 * 编码: dcache.ipa t0 = 0x02a2800b (boot0 mmu.o 的 dcache.ipa a0=0x02a5000b, rs1→t0)
++	 *       sync.is      = 0x01b0000b */
++	li	t0, 0x40000000
++	li	t1, 0x40200000
++2:	.long	0x02a2800b		/* dcache.ipa t0 */
++	addi	t0, t0, 64
++	blt	t0, t1, 2b
++	.long	0x01b0000b		/* sync.is */
+ 	/* Find preferred boot HART id */
+ 	MOV_3R	s0, a0, s1, a1, s2, a2
+ 	call	fw_boot_hart
+diff --git a/firmware/fw_base.ldS b/firmware/fw_base.ldS
+index 12c7a84..87cad4d 100644
+--- a/firmware/fw_base.ldS
++++ b/firmware/fw_base.ldS
+@@ -11,6 +11,9 @@
+ 	/* Don't add any section between FW_TEXT_START and _fw_start */
+ 	PROVIDE(_fw_start = .);
+ 
++	/* [D1 2026-08-16] boot0 加载头（0x1000, j+magic+run_addr@0x2c）*/
++	.head_data : { KEEP(*(.head_data)) }
++
+ 	. = ALIGN(0x1000); /* Need this to create proper sections */
+ 
+ 	/* Beginning of the code section */
+diff --git a/firmware/fw_jump.S b/firmware/fw_jump.S
+index ebf297f..2ecb098 100644
+--- a/firmware/fw_jump.S
++++ b/firmware/fw_jump.S
+@@ -45,6 +45,12 @@ fw_save_info:
+ 	 */
+ fw_next_arg1:
+ #ifdef FW_JUMP_FDT_ADDR
++	/* 2026-08-16 D1 fix: FDT 搬到 S 模式可访问区域。
++	 * fw 区域(Region01) S/U 无权限，u-boot(S 模式)读固件内 FDT 会 PMP 拒绝。
++	 * 编译时传 FW_JUMP_FDT_ADDR=0x41001000 (空闲 DRAM, S 可访问)。 */
++	li	a0, FW_JUMP_FDT_ADDR
++#elif defined(FW_FDT_PATH)
++	lla	a0, fw_fdt_bin
+ 	li	a0, FW_JUMP_FDT_ADDR
+ #elif defined(FW_JUMP_FDT_OFFSET)
+ 	lla	a0, _fw_start

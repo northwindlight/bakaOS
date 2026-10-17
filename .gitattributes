@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Unified diffs preserve context indentation, including the leading context space.
+patches/** -whitespace
