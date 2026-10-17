@@ -175,6 +175,7 @@ firmware)
     ;;
 image)
     python3 "$R/scripts/collect-licenses.py"
+    python3 "$R/scripts/manifest.py" --prepare-rootfs
     python3 "$R/scripts/check.py" --rootfs "$FS"
     [ -f "$FS/boot/kernel.uImage" ] || { echo 'Run make kernel first'; exit 1; }
     mkfs.ubifs -r "$FS" -m 2048 -e 126976 -c 2008 -x lzo -o "$O/artifacts/rootfs.ubifs" -U

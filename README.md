@@ -50,4 +50,6 @@ make test
 
 提交问题请附板型、版本、串口启动日志和复现步骤，先删去密码、公钥以外的密钥、无线凭据及个人网络信息。[贡献说明](CONTRIBUTING.md)
 
+镜像内 `/etc/bakaos/build.json` 保存源码版本、依赖锁定和构建工具信息；`/etc/os-release` 的 BUILD_ID 对应源码摘要，方便报告和追踪重建。
+
 原创构建脚本与文档采用 MIT；Linux、U-Boot、BusyBox 等上游代码及其衍生补丁仍遵守各自许可，见 [第三方来源](THIRD_PARTY.md)。

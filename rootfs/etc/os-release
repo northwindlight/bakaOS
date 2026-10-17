@@ -4,3 +4,5 @@ ID=bakaos
 VERSION="0.1-dev"
 VERSION_ID="0.1-dev"
 BUILD_ID="source-build"
+HOME_URL="https://github.com/northwindlight/bakaOS"
+BUG_REPORT_URL="https://github.com/northwindlight/bakaOS/issues"
