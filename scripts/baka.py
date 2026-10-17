@@ -96,7 +96,7 @@ def doctor():
                 'riscv64-linux-gnu-ar', 'riscv64-linux-gnu-strip', 'readelf',
                 'meson', 'ninja', 'pkg-config', 'bison', 'flex', 'bc',
                 'clang', 'ld.lld', 'dtc', 'fdtput', 'mkimage', 'mkfs.ubifs', 'ubinize',
-                'perl', 'rsync', 'file']
+                'perl', 'rsync', 'file', 'depmod']
     missing = [x for x in required if not shutil.which(x)]
     for x in required:
         print(f'{x}: {shutil.which(x) or "MISSING"}')

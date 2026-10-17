@@ -57,6 +57,8 @@ def kernel_build(path):
         assert ext in march[1].split('_'), f'Compiler command lost {ext}'
     assert (path/'include/config/kernel.release').read_text().strip() == '6.18.44-bakaos', 'Unexpected module release'
     assert (path/'usr/initramfs_inc_data').read_bytes() == (R/'out/artifacts/initramfs.cpio.gz').read_bytes(), 'Embedded initramfs differs from the built archive'
+    modules = R/'out/rootfs/lib/modules/6.18.44-bakaos/modules.dep'
+    assert modules.is_file() and 'dwmac-sun8i.ko' in modules.read_text(), 'Missing board Ethernet module dependency index'
     print('kernel: recorded compiler extensions, module release and embedded initramfs passed')
 
 

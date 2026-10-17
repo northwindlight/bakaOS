@@ -9,7 +9,7 @@ sudo apt install build-essential git patch python3 curl ca-certificates \
   gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu linux-libc-dev-riscv64-cross \
   clang lld llvm bison flex bc libssl-dev libelf-dev libncurses-dev \
   meson ninja-build pkg-config device-tree-compiler u-boot-tools mtd-utils \
-  rsync cpio gzip xz-utils bzip2 qemu-user-static
+  rsync cpio gzip xz-utils bzip2 kmod qemu-user-static
 ```
 
 `make doctor` 只检查环境，不安装软件。Python 至少 3.12，解包使用 tar 的 data 过滤器。内核玄铁扩展依赖编译器支持；记录实际 `clang --version`，不能只记录“已装 clang”。
