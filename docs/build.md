@@ -26,6 +26,8 @@ BusyBox 保留现有白名单：rootfs 193 项，initramfs 195 项；按实际 `
 
 内核采用现有 6.18.44 补丁基线。以下配置必须内建，否则 NAND、USB 或 switch_root 启动可能失败：DMA_SUN6I、SPI_SUN6I、MTD_SPI_NAND、MTD_UBI、UBIFS_FS、PHY_SUN4I_USB、DEVTMPFS 和 initramfs。模块安装到同一次构建生成的 release 目录。
 
+U-Boot 只构建固件目标，使用 `NO_PYTHON=1`，不编译宿主 pylibfdt Python 绑定；避免旧树的 SWIG 接口与新宿主不兼容。内置 C 版 dtc 仍正常参与固件构建。
+
 源码版本或补丁变化后，入口会拒绝复用指纹不符的源码树。将对应 `out/src/<name>` 和 `out/build/<name>` 移出后重新构建；无需触碰旧项目目录。正式发布应从空的 `out/` 开始。
 
 基础用户态完成后运行 `make openssh`，编译动态链接的 OpenSSL/zlib/OpenSSH，安装 SFTP 服务端并把默认 SSH 服务切换到 OpenSSH。运行时 CA 路径固定为 `/etc/ssl`；CA 证书包与 curl/wget 的配方仍列在扩展工作中，不把编出 TLS 库当成已验证 HTTPS 工具链。

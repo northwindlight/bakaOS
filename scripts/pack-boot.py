@@ -71,9 +71,12 @@ def main():
         if result.returncode not in (0, 2):
             sys.exit(f'update_uboot failed ({result.returncode})')
         verify((work/'u-boot.fex').read_bytes())
+        normalized = (work/'u-boot.fex').read_bytes()
+        if normalized[0x640:0x640+raw.stat().st_size] != raw.read_bytes():
+            sys.exit('update_uboot changed mainline code or its embedded DTB')
         shutil.copy2(sbi, work/'opensbi.fex')
         shutil.copy2(dtb, work/'board.dtb')
-        (work/'boot_package.cfg').write_bytes(b'item=opensbi, opensbi.fex\r\nitem=u-boot, u-boot.fex\r\nitem=dtb, board.dtb\r\n')
+        (work/'boot_package.cfg').write_bytes(b'[package]\r\nitem=opensbi, opensbi.fex\r\nitem=u-boot, u-boot.fex\r\nitem=dtb, board.dtb\r\n')
         subprocess.run([*runner, str(tools/'dragonsecboot'), '-pack', 'boot_package.cfg'], cwd=work, check=True)
         package = work/'boot_package.fex'
         data = package.read_bytes()

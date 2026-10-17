@@ -11,7 +11,7 @@
 | secure_storage | 0x400000 | 1 MiB | 保留 |
 | sys | 0x500000 | 251 MiB | UBI，卷名 rootfs |
 
-实测擦除块 128 KiB、最小写入 2048 B，UBIFS LEB 126976 B。这是这块板的记录；刷另一块板前必须读取其 `/proc/mtd` 和 MTD 几何，不能仅凭本表确定目标。旧日志里“256K UBI”“Tina MBR”“FIT boot 分区”的方案不属于当前启动布局。
+实测擦除块 128 KiB、最小写入 2048 B，UBIFS LEB 126976 B；构建明确使用 U-Boot 已启用的 LZO 压缩。这是这块板的记录；刷另一块板前必须读取其 `/proc/mtd` 和 MTD 几何，不能仅凭本表确定目标。旧日志里“256K UBI”“Tina MBR”“FIT boot 分区”的方案不属于当前启动布局。
 
 ## 产物
 

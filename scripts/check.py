@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import struct
 
 R = Path(__file__).resolve().parents[1]
 
@@ -56,6 +57,29 @@ def kernel_build(path):
     assert (path/'include/config/kernel.release').read_text().strip() == '6.18.44-bakaos', 'Unexpected module release'
     assert (path/'usr/initramfs_inc_data').read_bytes() == (R/'out/artifacts/initramfs.cpio.gz').read_bytes(), 'Embedded initramfs differs from the built archive'
     print('kernel: recorded compiler extensions, module release and embedded initramfs passed')
+
+
+def firmware():
+    artifacts = R/'out/artifacts'
+    sbi = (artifacts/'opensbi.bin').read_bytes()
+    assert len(sbi) > 0x1000 and sbi[4:12] == b'opensbi\0', 'Missing D1 OpenSBI head'
+    assert struct.unpack_from('<I', sbi, 0)[0] == 0x0000106f, 'Wrong OpenSBI head jump'
+    assert struct.unpack_from('<I', sbi, 0x2c)[0] == 0x40000000, 'Wrong OpenSBI load address'
+    assert (artifacts/'dtb').read_bytes() in sbi, 'OpenSBI embeds a different DTB'
+    elf = (R/'out/build/uboot/u-boot').read_bytes()
+    assert elf[:5] == b'\x7fELF\x02' and struct.unpack_from('<H', elf, 18)[0] == 243, 'Wrong U-Boot ELF architecture'
+    assert struct.unpack_from('<Q', elf, 24)[0] == 0x42000640, 'Wrong U-Boot entry address'
+    cfg = (R/'out/build/uboot/.config').read_text()
+    for item in ['CONFIG_TEXT_BASE=0x42000640', 'CONFIG_RISCV_SMODE=y',
+                 'CONFIG_OF_SEPARATE=y', 'CONFIG_CMD_UBI=y', 'CONFIG_CMD_UBIFS=y']:
+        assert item+'\n' in cfg, f'Missing U-Boot setting: {item}'
+    assert 'CONFIG_OF_HAS_PRIOR_STAGE=y' not in cfg, 'U-Boot must use its own DTB'
+    raw = (artifacts/'u-boot.bin').read_bytes()
+    assert (R/'out/build/uboot/dts/dt.dtb').read_bytes() in raw, 'U-Boot lacks its embedded DTB'
+    header = (R/'out/src/uboot/include/configs/sunxi-common.h').read_text()
+    mac = re.search(r'ethaddr=([0-9a-f:]{17})', header)
+    assert mac and ('ethaddr='+mac[1]).encode()+b'\0' in raw, 'U-Boot default MAC differs from its build input'
+    print('firmware: D1 head, handoff addresses, embedded DTBs and per-board MAC passed')
 
 
 def rootfs(path):
@@ -119,6 +143,7 @@ if __name__ == '__main__':
     p.add_argument('--kernel-config', type=Path)
     p.add_argument('--rootfs', type=Path)
     p.add_argument('--kernel-build', type=Path)
+    p.add_argument('--firmware', action='store_true')
     a = p.parse_args()
     try:
         repository()
@@ -128,5 +153,7 @@ if __name__ == '__main__':
             rootfs(a.rootfs)
         if a.kernel_build:
             kernel_build(a.kernel_build)
+        if a.firmware:
+            firmware()
     except AssertionError as e:
         sys.exit(str(e))

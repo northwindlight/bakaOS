@@ -169,14 +169,15 @@ firmware)
     cp "$B/opensbi/platform/generic/firmware/fw_jump.bin" "$O/artifacts/opensbi.bin"
     cp "$R/boards/nezha/uboot_defconfig" "$S/uboot/configs/bakaos_defconfig"
     make -C "$S/uboot" O="$B/uboot" CROSS_COMPILE="$CROSS_COMPILE" bakaos_defconfig
-    make -C "$S/uboot" O="$B/uboot" CROSS_COMPILE="$CROSS_COMPILE" -j"$JOBS" u-boot.bin
+    make -C "$S/uboot" O="$B/uboot" CROSS_COMPILE="$CROSS_COMPILE" NO_PYTHON=1 -j"$JOBS" u-boot.bin
     cp "$B/uboot/u-boot.bin" "$O/artifacts/u-boot.bin"
+    python3 "$R/scripts/check.py" --firmware
     ;;
 image)
     python3 "$R/scripts/collect-licenses.py"
     python3 "$R/scripts/check.py" --rootfs "$FS"
     [ -f "$FS/boot/kernel.uImage" ] || { echo 'Run make kernel first'; exit 1; }
-    mkfs.ubifs -r "$FS" -m 2048 -e 126976 -c 2008 -o "$O/artifacts/rootfs.ubifs" -U
+    mkfs.ubifs -r "$FS" -m 2048 -e 126976 -c 2008 -x lzo -o "$O/artifacts/rootfs.ubifs" -U
     cat > "$O/artifacts/ubinize.cfg" <<EOF
 [rootfs]
 mode=ubi

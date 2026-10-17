@@ -142,6 +142,8 @@ def main():
             args += ['--kernel-config', OUT / 'build/linux/.config']
         if (OUT / 'build/linux/vmlinux').is_file():
             args += ['--kernel-build', OUT / 'build/linux']
+        if (OUT / 'artifacts/u-boot.bin').is_file():
+            args += ['--firmware']
         run(args)
     elif a.command == 'pack-boot':
         run([sys.executable, ROOT / 'scripts/pack-boot.py'])
