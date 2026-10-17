@@ -188,6 +188,7 @@ vol_name=rootfs
 vol_flags=autoresize
 EOF
     ubinize -o "$O/artifacts/rootfs.ubi" -m 2048 -p 131072 -s 2048 "$O/artifacts/ubinize.cfg"
+    python3 "$R/scripts/check.py" --image
     python3 "$R/scripts/archive.py" rootfs "$FS" "$O/artifacts/rootfs.tar.gz"
     python3 "$R/scripts/manifest.py"
     ;;

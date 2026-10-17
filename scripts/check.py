@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import struct
+import zlib
 
 R = Path(__file__).resolve().parents[1]
 
@@ -82,6 +83,54 @@ def firmware():
     print('firmware: D1 head, handoff addresses, embedded DTBs and per-board MAC passed')
 
 
+def ubi_volume(data):
+    """Decode the fixed Nezha UBI geometry for independent packer readback."""
+    peb, leb = 131072, 126976
+    assert data and len(data) % peb == 0, 'Truncated UBI physical block'
+    blocks, sequences, tables = {}, set(), []
+    def header(buf, magic):
+        assert len(buf) == 64 and buf[:4] == magic, 'Invalid UBI header magic'
+        crc = zlib.crc32(buf[:60]) ^ 0xffffffff
+        assert crc == struct.unpack_from('>I', buf, 60)[0], 'UBI header CRC mismatch'
+    for offset in range(0, len(data), peb):
+        block = data[offset:offset+peb]
+        header(block[:64], b'UBI#')
+        vid, start, sequence = struct.unpack_from('>III', block, 16)
+        assert (vid, start) == (2048, 4096), 'UBI geometry mismatch'
+        sequences.add(sequence)
+        v = block[vid:vid+64]
+        header(v, b'UBI!')
+        volume, number = struct.unpack_from('>II', v, 8)
+        assert v[5] == 1, 'Expected a dynamic UBI volume'
+        payload = block[start:]
+        if volume == 0:
+            assert number not in blocks, 'Duplicate UBI logical block'
+            blocks[number] = payload
+        elif volume == 0x7fffefff:
+            assert number in (0, 1), 'Unexpected UBI layout copy'
+            record = payload[:172]
+            assert zlib.crc32(record[:168]) ^ 0xffffffff == struct.unpack_from('>I', record, 168)[0], 'UBI volume table CRC mismatch'
+            length = struct.unpack_from('>H', record, 14)[0]
+            assert record[16:16+length] == b'rootfs' and record[144] & 1, 'Missing rootfs autoresize table entry'
+            tables.append(record)
+        else:
+            raise AssertionError(f'Unexpected UBI volume ID: {volume}')
+    assert len(sequences) == 1, 'Mixed UBI image sequences'
+    assert len(tables) == 2 and tables[0] == tables[1], 'UBI layout copies differ'
+    assert sorted(blocks) == list(range(len(blocks))) and blocks, 'Missing UBI logical blocks'
+    assert all(len(b) == leb for b in blocks.values()), 'Wrong UBI data size'
+    return b''.join(blocks[i] for i in range(len(blocks)))
+
+
+def image():
+    artifacts = R/'out/artifacts'
+    expected = (artifacts/'rootfs.ubifs').read_bytes()
+    recovered = ubi_volume((artifacts/'rootfs.ubi').read_bytes())
+    assert recovered[:len(expected)] == expected, 'UBI contains a different UBIFS input'
+    assert all(x == 0xff for x in recovered[len(expected):]), 'Unexpected UBI payload padding'
+    print(f'image: UBI header/table CRCs, geometry and {len(expected)} UBIFS bytes read back exactly')
+
+
 def rootfs(path):
     for rel in ['bin/busybox', 'bin/bash', 'sbin/init', 'sbin/openrc',
                 'usr/sbin/dropbear', 'usr/sbin/dhcpcd', 'lib/libc.so',
@@ -144,6 +193,7 @@ if __name__ == '__main__':
     p.add_argument('--rootfs', type=Path)
     p.add_argument('--kernel-build', type=Path)
     p.add_argument('--firmware', action='store_true')
+    p.add_argument('--image', action='store_true')
     a = p.parse_args()
     try:
         repository()
@@ -155,5 +205,7 @@ if __name__ == '__main__':
             kernel_build(a.kernel_build)
         if a.firmware:
             firmware()
+        if a.image:
+            image()
     except AssertionError as e:
         sys.exit(str(e))

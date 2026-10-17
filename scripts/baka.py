@@ -144,6 +144,8 @@ def main():
             args += ['--kernel-build', OUT / 'build/linux']
         if (OUT / 'artifacts/u-boot.bin').is_file():
             args += ['--firmware']
+        if (OUT / 'artifacts/rootfs.ubi').is_file():
+            args += ['--image']
         run(args)
     elif a.command == 'pack-boot':
         run([sys.executable, ROOT / 'scripts/pack-boot.py'])

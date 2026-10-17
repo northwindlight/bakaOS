@@ -20,6 +20,17 @@ spec.loader.exec_module(check)
 
 
 class Archives(unittest.TestCase):
+    def test_real_ubinize_fixture_and_header_corruption(self):
+        data = gzip.decompress((R/'tests/fixtures/ubi-volume.gz').read_bytes())
+        payload = b'bakaOS UBI readback\n'*100
+        recovered = check.ubi_volume(data)
+        self.assertEqual(recovered[:len(payload)], payload)
+        self.assertEqual(set(recovered[len(payload):]), {255})
+        bad = bytearray(data)
+        bad[60] ^= 1
+        with self.assertRaisesRegex(AssertionError, 'CRC'):
+            check.ubi_volume(bytes(bad))
+
     def test_tar_is_root_owned_deterministic_and_does_not_follow_links(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / 'root'
