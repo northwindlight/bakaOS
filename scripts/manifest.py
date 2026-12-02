@@ -17,7 +17,10 @@ for name in ['rootfs.ubi', 'rootfs.ubifs', 'rootfs.tar.gz', 'kernel.uImage', 'dt
     p = out / name
     if p.exists():
         files[name] = {'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+profile_file = r / 'out/build/linux/.baka-profile'
+profile = profile_file.read_text().strip() if profile_file.is_file() else 'stock'
 manifest = {'board': 'allwinner-d1-nezha-1gb-256mb-nand', 'status': 'development-unflashed',
+            'profile': profile,
             'sources': json.loads((r / 'sources.lock.json').read_text()), 'artifacts': files}
 manifest['build_environment'] = {'host_arch': platform.machine(),
     'source_date_epoch': os.environ.get('SOURCE_DATE_EPOCH', '1791676800')}

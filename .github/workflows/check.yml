@@ -10,4 +10,11 @@ jobs:
       - name: Tests
         run: python3 -m unittest discover -s tests -v
       - name: Shell syntax
-        run: bash -n scripts/build.sh rootfs/usr/sbin/bakaos-firstboot
+        run: |
+          for script in scripts/*.sh rootfs/usr/sbin/bakaos-firstboot; do
+            bash -n "$script" || exit
+          done
+      - name: Build entry points
+        run: |
+          test "$(make -n)" = "python3 scripts/baka.py all"
+          make help

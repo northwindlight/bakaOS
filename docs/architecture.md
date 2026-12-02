@@ -3,7 +3,7 @@
 ## 四类输入
 
 1. 上游源码：`sources.lock.json`，精确版本、包摘要、Git 快照摘要。
-2. 板级差异：`boards/nezha/` 和 `patches/`。应用到 `out/src/` 中的干净副本。
+2. 板级配置在 `boards/nezha/`。上游补丁应用到 `out/src/` 的固定源码副本，超频 overlay 在生成最终板卡 DTB 时叠加。
 3. 公共运行配置：`rootfs/` 和 `initramfs/init`，不包含现役设备的身份和网络状态。
 4. 外部全志输入：合法取得的 spare head 模板、sys_config、封包工具；仅在可选 pack-boot 阶段读取，记录摘要，未收入仓库。
 

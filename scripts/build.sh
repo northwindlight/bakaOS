@@ -139,7 +139,23 @@ for version in (Path(sys.argv[1])/'lib/modules').iterdir():
         p=version/name
         if p.is_symlink():p.unlink()
 PY
-    cp "$B/linux/arch/riscv/boot/dts/allwinner/sun20i-d1-nezha.dtb" "$O/artifacts/dtb"
+    base_dtb="$B/linux/arch/riscv/boot/dts/allwinner/sun20i-d1-nezha.dtb"
+    profile=${BAKA_PROFILE:-stock}
+    case "$profile" in
+    stock)
+        cp "$base_dtb" "$O/artifacts/dtb"
+        ;;
+    overclock-1152)
+        dtc -I dts -O dtb -o "$B/linux/$profile.dtbo" "$R/boards/nezha/$profile.dts"
+        fdtoverlay -i "$base_dtb" -o "$O/artifacts/dtb" "$B/linux/$profile.dtbo"
+        test "$(fdtget -t u "$O/artifacts/dtb" /opp-table-cpu/opp-1152000000 opp-hz)" = "0 1152000000"
+        test "$(fdtget -t u "$O/artifacts/dtb" /opp-table-cpu/opp-1152000000 opp-microvolt)" = "1100000"
+        ;;
+    *)
+        echo "Unsupported board profile: $profile" >&2
+        exit 2
+        ;;
+    esac
     # Add the boot0/OpenSBI reservation and RAM declaration used by the running board.
     fdtput -t s "$O/artifacts/dtb" /memory@40000000 device_type memory || {
         fdtput -cp "$O/artifacts/dtb" /memory@40000000
@@ -159,9 +175,13 @@ PY
     cp "$O/artifacts/kernel.uImage" "$O/artifacts/dtb" "$FS/boot/"
     cmp "$B/linux/usr/initramfs_inc_data" "$O/artifacts/initramfs.cpio.gz"
     python3 "$R/scripts/check.py" --kernel-build "$B/linux"
+    printf "%s\n" "$profile" > "$B/linux/.baka-profile"
     ;;
 firmware)
-    [ -f "$O/artifacts/dtb" ] || { echo 'Run make kernel first'; exit 1; }
+    [ -s "$B/linux/.baka-profile" ] && [ -s "$O/artifacts/dtb" ] || {
+        echo 'Run make kernel successfully first' >&2
+        exit 1
+    }
     python3 "$R/scripts/set-board-mac.py" "$S/uboot/include/configs/sunxi-common.h"
     make -C "$S/opensbi" O="$B/opensbi" CROSS_COMPILE="$CROSS_COMPILE" \
         PLATFORM=generic PLATFORM_RISCV_XLEN=64 FW_JUMP=y FW_JUMP_ADDR=0x42000000 \
@@ -174,10 +194,15 @@ firmware)
     python3 "$R/scripts/check.py" --firmware
     ;;
 image)
+    [ -s "$B/linux/.baka-profile" ] && [ -s "$FS/boot/kernel.uImage" ] || {
+        echo 'Run make kernel successfully first' >&2
+        exit 1
+    }
+    cmp "$O/artifacts/dtb" "$FS/boot/dtb"
+    cmp "$O/artifacts/kernel.uImage" "$FS/boot/kernel.uImage"
     python3 "$R/scripts/collect-licenses.py"
     python3 "$R/scripts/manifest.py" --prepare-rootfs
     python3 "$R/scripts/check.py" --rootfs "$FS"
-    [ -f "$FS/boot/kernel.uImage" ] || { echo 'Run make kernel first'; exit 1; }
     mkfs.ubifs -r "$FS" -m 2048 -e 126976 -c 2008 -x lzo -o "$O/artifacts/rootfs.ubifs" -U
     cat > "$O/artifacts/ubinize.cfg" <<EOF
 [rootfs]

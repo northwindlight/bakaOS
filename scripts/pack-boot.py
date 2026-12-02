@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """D1 spare head + vendor update_uboot + dragonsecboot. Never writes a device."""
+import argparse
 import hashlib
 import json
 import os
@@ -46,6 +47,9 @@ def verify(data):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check-inputs', action='store_true', help='validate external vendor inputs before a full build')
+    args = parser.parse_args()
     required = ['D1_PACK_TOOLS', 'D1_SYS_CONFIG', 'D1_UBOOT_HEADER']
     missing = [x for x in required if not os.environ.get(x)]
     if missing:
@@ -58,9 +62,14 @@ def main():
     raw = ART / 'u-boot.bin'
     sbi = ART / 'opensbi.bin'
     dtb = ART / 'dtb'
-    for p in [raw, sbi, dtb, config, header, tools/'update_uboot', tools/'dragonsecboot']:
+    for p in [config, header, tools/'update_uboot', tools/'dragonsecboot']:
         if not p.is_file():
-            sys.exit(f'Missing {p.name}')
+            sys.exit(f'Missing external pack input: {p}')
+    if args.check_inputs:
+        return
+    for p in [raw, sbi, dtb]:
+        if not p.is_file():
+            sys.exit(f'Missing build artifact: {p}')
     with tempfile.TemporaryDirectory(dir=R/'out') as td:
         work = Path(td)
         (work/'u-boot.fex').write_bytes(wrap(raw.read_bytes(), header.read_bytes()))

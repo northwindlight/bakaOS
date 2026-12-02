@@ -20,24 +20,25 @@ boot0/fes1 及全志专有封包工具没有收入源码仓库。其获取、使
 
 ## 构建
 
-宿主基线：Debian 13，aarch64；x86_64 需要补充验收。构建无需 root。依赖和磁盘需求见 [构建说明](docs/build.md)。
+宿主基线为 Debian 13 / aarch64。构建以普通用户运行。先按构建说明安装依赖，再从仓库根目录运行一条命令。[构建说明](docs/build.md)
 
 ```sh
-make doctor
-make prepare       # 精确版本及 SHA256 见 sources.lock.json
-make userspace
-make openssh       # OpenSSH/SFTP + OpenSSL + zlib，替代默认 Dropbear 服务
-make initramfs
-make kernel
-BAKA_ETHADDR=02:00:00:00:00:01 make firmware  # 请为每块板设置不同地址
-make image
-make check
-make test
+make BAKA_ETHADDR=02:00:00:00:00:01
 ```
 
-产物位于 `out/artifacts/`。`rootfs.ubi` 是 **sys 分区镜像**，不是整盘刷机镜像；`u-boot.bin` 是尚未封装的主线二进制，不能直接写入 boot_package 区。[安装和恢复](docs/install.md) 描述边界与验收要求。
+构建会校验锁定源码，生成 OpenSSH/SFTP 用户态、initramfs、内核与模块、固件组件及 UBI 镜像，最后检查产物。示例 MAC 用于离线构建测试，部署时请为每块板指定唯一的本地管理 MAC。
 
-干净重建的用户态采用 musl + BusyBox + Bash + OpenRC + dhcpcd。`make openssh` 安装 OpenSSH/SFTP 并切换默认服务，Dropbear 留作备用。当前在用板还安装了 curl、nano、htop 等扩展，二者的差距逐项列在 [现状和后续工作](docs/roadmap.md)。项目没有从私人 rootfs 打包生成发行版。
+默认 profile 为 `stock`，保留 1008 MHz 上限。显式选择 `overclock-1152` 可构建最高 1152 MHz 的实验配置。[超频配置与回退](docs/overclock.md)
+
+```sh
+make BAKA_PROFILE=overclock-1152 BAKA_ETHADDR=02:00:00:00:00:01
+```
+
+产物、构建清单和 SHA256 位于 `out/artifacts/`。`rootfs.ubi` 仅供匹配的 NAND `sys` 分区使用。已有兼容启动固件、分区几何匹配且 `sys` 无坏块的哪吒可通过 USB FEL 更新该分区。带坏块的 NAND 可从独立救援 Linux 使用 MTD 工具安装。[FEL 刷入与恢复](docs/install.md)
+
+启动固件封包可用 `make PACK_BOOT=1 BAKA_ETHADDR=02:00:00:00:00:01` 生成，需提供外部封包工具和模板。构建阶段只生成文件。[外部封包输入](docs/install.md)
+
+标准用户态包括 musl、BusyBox、Bash、OpenRC、dhcpcd 和 OpenSSH/SFTP，Dropbear 保留为备用。现役板与源码构建的功能差距见[现状和后续工作](docs/roadmap.md)。
 
 首次启动在串口设置本机 root 密码，并可录入 SSH 公钥；没有共享默认密码、预置私钥或 Wi-Fi 凭据。Dropbear 仅接受公钥登录。内核和模块成套构建，禁止靠伪造旧版本串复用模块。
 
