@@ -1,5 +1,23 @@
 # 验证记录
 
+## 2026-12-03 一键构建与 FEL 检查
+
+构建宿主为 RPi5，Debian 13.7 / aarch64，RISC-V GCC 14.2.0、Clang 22.1.8。从固定输入重新构建 6.18.44-bakaos 内核、模块、固件与 UBI。Git 输入使用完整提交 ID 及归档摘要，tar 输入使用锁定的 SHA256。
+
+| 项目 | 结果 |
+| --- | --- |
+| 标准一键构建 | `make BAKA_ETHADDR=02:00:00:00:00:01` 从空构建目录生成用户态、initramfs、内核和模块、OpenSBI、U-Boot、UBIFS/UBI 和 rootfs 归档。示例 MAC 用于离线验证。 |
+| 外部固件封包 | `PACK_BOOT=1` 使用 RPi5 上已有外部工具、模板和板级参数。封包器校验三个 TOC1 项，生成 `boot_package.fex`。 |
+| 镜像与来源 | `make check` 核对 UBI 几何及 CRC 并逐字节回读 UBIFS。对 `SHA256SUMS` 中的构建产物逐项核验，镜像内来源记录与外部清单的提交和 profile 一致。 |
+| 两种设备树 | 检查最终 DTB 的 `opp-hz`。标准档为 408 / 1008 MHz，超频档增加 1152 MHz / 1.1 V，已有节点保持原样。两档整镜像均通过 UBI 回读及 SHA256 核验。 |
+| RISC-V 用户态 | QEMU user mode 校验程序版本和 SFTP 功能入口。BusyBox rootfs 和 initramfs 分别核对 193/193 与 195/195 个 applet，各通过 7 项数据处理检查。 |
+| 新内核启动 | QEMU virt / C906 以新编的 6.18.44-bakaos 内核和 RAM rootfs 运行首次设置、OpenRC、串口登录、SSH 公钥登录、16,640 字节 SFTP 往返、DHCP 服务停止及重启后重新取得地址，随后正常关机。 |
+| FEL | 11 项仓库测试通过，其中 3 项覆盖模拟 NAND 写读、错误输入拒写和 USB 互斥。用新生成的镜像和测试 MTD 参数执行了离线计划。真机 USB FEL、NAND 冷启动和超频负载仍待验证。 |
+
+QEMU 使用虚拟板和 RAM 根。D1 boot0、物理 NAND 和共享时钟的行为须在真机验收。[FEL 恢复与验证](fel.md) · [超频配置](overclock.md)
+
+## 2026-10-17 历史验收
+
 状态：2026-10-17，源码整理和离线构建验收进行中。现役板仅做只读检查，没有部署本仓库产物，没有重启或刷写。
 
 | 项目 | 已完成的检查 | 边界 |
