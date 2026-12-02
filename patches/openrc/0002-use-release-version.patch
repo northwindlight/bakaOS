@@ -1,0 +1,13 @@
+--- a/src/shared/meson.build
++++ b/src/shared/meson.build
+@@ -1,6 +1,8 @@
+-version_h = vcs_tag(input : 'version.h.in', output : 'version.h')
+-vcs_tag(input : 'version.in', output : 'version')
++# The source comes from a release archive and has no VCS metadata of its own.
++version_config = {'VCS_TAG': meson.project_version()}
++version_h = configure_file(input : 'version.h.in', output : 'version.h', configuration : version_config)
++configure_file(input : 'version.in', output : 'version', configuration : version_config)
+ 
+ shared_sources = [
+   'misc.c',
+   'plugin.c',

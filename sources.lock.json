@@ -59,7 +59,8 @@
       "file": "openrc-0.63.3.tar.gz",
       "sha256": "f5bc2257f22ca7f0920a12698ad1e8f85a0f91a90e8e83106611514ea409b8ec",
       "patches": [
-        "patches/openrc/0001-busybox-modprobe.patch"
+        "patches/openrc/0001-busybox-modprobe.patch",
+        "patches/openrc/0002-use-release-version.patch"
       ]
     },
     "dropbear": {

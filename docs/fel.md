@@ -57,6 +57,12 @@ python3 scripts/nezha-fel.py flash-sys \
 
 ## 启动固件和空白 NAND 的恢复
 
-`make pack-boot` 输出 `boot_package.fex`，它是 boot0 加载的 TOC1 容器。厂商完整烧录镜像还包含板型配套的 boot0、fes1 和烧录描述。更新启动固件要核对目标板的实际冗余副本位置及坏块规则。历史烧录记录中副本位置由厂商工具根据镜像长度计算，不能用固定的第二副本地址。完全空白 NAND 或启动区损坏时，用该板型对应的原厂镜像经 FEL 进入厂商恢复流程，再核对其 MTD 布局与启动能力。之后可以从独立救援环境用 mtd-utils 安装 sys；当且仅当满足本页前提时也可用直刷更新。
+`make pack-boot` 输出 `boot_package.fex`，它是 boot0 加载的 TOC1 容器。厂商完整烧录镜像还包含板型配套的 boot0、fes1 和烧录描述。更新启动固件时，按目标板的坏块规则和实际冗余位置处理。历史烧录记录中，厂商工具会根据镜像长度决定第二个副本的位置。
+
+空白 NAND 或启动区损坏时，用全志 PhoenixSuit 经 USB FEL 写入与板型和 SPI NAND 匹配的完整厂商 `.img`。例如，全志 Tina SDK 的 `d1-h_nezha-tina` 方案可打包出 `tina_d1-h-nezha_uart0.img`。 [全志 D1-H 哪吒编译和烧写指南](https://docs.aw-ol.com/d1/study/study_4compile/)
+
+1. 在 Windows 安装全志 USB 烧写驱动和 PhoenixSuit，在“一键刷机”中选择完整 `.img`。 [全志 D1-H 研发生产工具](https://docs.aw-ol.com/d1/source/2_gettools/)
+2. 按住哪吒 FEL 键，通过 OTG 连接主机并上电。PhoenixSuit 提示检测到烧录设备后松键，确认开始烧录。
+3. 等工具报告完成，再通过串口检查恢复后的启动。用 Linux 核对 MTD 布局，并确认 U-Boot 能从 sys 的 rootfs 卷读取 `/boot`。根据实测结果准备兼容的启动固件，再使用救援 Linux 或本页直刷流程安装 bakaOS。
 
 仓库核验覆盖离线计划、输入校验和模拟 NAND 的写入、读回。当前这套 XFEL 流程的真机烧录和冷启动仍待验收。
