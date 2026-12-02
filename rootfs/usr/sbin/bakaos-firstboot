@@ -5,7 +5,7 @@ set -eu
 exec </dev/ttyS0 >/dev/ttyS0 2>&1
 echo 'bakaOS initial setup (115200 8N1)'
 echo 'Set a password for local root login. No shared default password is shipped.'
-until /bin/passwd root; do echo 'Password was not set; try again.'; done
+until /bin/busybox passwd root; do echo 'Password was not set; try again.'; done
 echo 'Paste your SSH public key (one line), or press Enter for serial access only:'
 IFS= read -r key
 case "$key" in

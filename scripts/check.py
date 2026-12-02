@@ -139,6 +139,15 @@ def rootfs(path):
                 'etc/shadow', 'usr/sbin/bakaos-firstboot']:
         p = rooted(path, rel)
         assert p.is_file(), f'Missing or dangling program: {rel}'
+    for number, line in enumerate((path / 'etc/inittab').read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split(':', 3)
+        command = fields[3].split() if len(fields) == 4 else []
+        assert command, f'Missing command in /etc/inittab line {number}'
+        executable = command[0].removeprefix('-')
+        assert rooted(path, executable).is_file(), f'Missing /etc/inittab program: {executable}'
     assert (path / 'bin/sh').readlink() == Path('bash'), '/bin/sh must select bash'
     groups = {line.split(':')[0] for line in (path/'etc/group').read_text().splitlines()}
     assert {'root', 'uucp', 'utmp', 'sshd', 'dhcpcd'} <= groups, 'Missing service groups'

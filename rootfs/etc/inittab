@@ -5,8 +5,8 @@ ttyS0::sysinit:/usr/sbin/bakaos-firstboot
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::shutdown:/sbin/openrc shutdown
-::ctrlaltdel:/bin/reboot
+::ctrlaltdel:/bin/busybox reboot
 ::wait:/sbin/openrc default
 
 # 串口控制台登录（ttyS0 = 8250_dw uart0，PB8/PB9, 115200）
-ttyS0::respawn:/bin/getty -L 115200 ttyS0 vt100
+ttyS0::respawn:/bin/busybox getty -L 115200 ttyS0 vt100
